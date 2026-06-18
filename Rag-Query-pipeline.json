@@ -1,0 +1,324 @@
+{
+  "name": "Rag-Query-pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "trigger": [
+          "app_mention"
+        ],
+        "channelId": {
+          "__rl": true,
+          "value": "C0BB0JK5B6K",
+          "mode": "list",
+          "cachedResultName": "product-assistant"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.slackTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -16
+      ],
+      "id": "7082a722-c59b-44ec-a18a-585f069decf3",
+      "name": "Slack Trigger",
+      "webhookId": "8de6f0d6-4cb5-4247-87db-340e84e1f5d4",
+      "credentials": {
+        "slackApi": {
+          "id": "eSZAr65GoroojIvL",
+          "name": "Slack account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const event = $input.first().json;\n\nconst question = event.text\n  ? event.text.replace(/<@[A-Z0-9]+>/g, '').trim()\n  : '';\n\nreturn [{\n  json: {\n    question: question,\n    channel: event.channel,\n    thread_ts: event.ts\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        -16
+      ],
+      "id": "e758efa1-e11f-4965-a27b-147e27d4858a",
+      "name": "Extract Question information"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "text-embedding-ada-002"
+            },
+            {
+              "name": "input",
+              "value": "={{ $json.question }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        448,
+        -16
+      ],
+      "id": "90c2cb61-ca44-4b12-9a2b-ceb2f870b2a5",
+      "name": "Embedding",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QejLEwXWrfg6Jt0l",
+          "name": "Open ai"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://uaimihljzqwpbopzbmdl.supabase.co/rest/v1/rpc/match_documents",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhaW1paGxqenF3cGJvcHpibWRsIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4MTY4ODY4OCwiZXhwIjoyMDk3MjY0Njg4fQ.jqbZ3GfXdy3PyJvcaN4wzNycdNSPJ7mURAIYiufUdtM"
+            },
+            {
+              "name": "apikey",
+              "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhaW1paGxqenF3cGJvcHpibWRsIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4MTY4ODY4OCwiZXhwIjoyMDk3MjY0Njg4fQ.jqbZ3GfXdy3PyJvcaN4wzNycdNSPJ7mURAIYiufUdtM"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "query_embedding",
+              "value": "={{ $json.embedding }}"
+            },
+            {
+              "name": "match_count",
+              "value": "5"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        896,
+        -16
+      ],
+      "id": "48e45170-c8cb-4fea-ae72-4b59d6b05216",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "jsCode": "const embedData = $input.first().json;\nconst questionData = $('Extract Question information').first().json;\n\nconst embedding = embedData.data[0].embedding;\n\nreturn [{\n  json: {\n    question: questionData.question,\n    channel: questionData.channel,\n    thread_ts: questionData.thread_ts,\n    embedding: JSON.stringify(embedding)\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        -16
+      ],
+      "id": "b2d02bf2-669c-4358-b118-4085967d0e6a",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "jsCode": "const chunks = $input.all();\nconst questionNode = $('Extract Question information').first().json;\n\n// Build context from top 5 chunks\nconst context = chunks.map((c, i) =>\n  '[Source ' + (i+1) + ': ' + c.json.source + ']\\n' + c.json.content\n).join('\\n\\n---\\n\\n');\n\nreturn [{\n  json: {\n    question: questionNode.question,\n    channel: questionNode.channel,\n    thread_ts: questionNode.thread_ts,\n    systemPrompt: 'You are a helpful sales assistant for Flower Bouquet PK, an online flower and gift shop in Lahore, Pakistan. Answer questions ONLY using the provided product context. Always mention prices in Rs. If the answer is not in the context, say so honestly. End every response with: Sources: [list source names used].',\n    userMessage: 'Context:\\n' + context + '\\n\\nQuestion: ' + questionNode.question\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        -16
+      ],
+      "id": "fa6fb51e-212f-43eb-9584-974e25cdb8c3",
+      "name": "Building Claude Prompt"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "claude-haiku-4-5-20251001",
+          "mode": "list",
+          "cachedResultName": "claude-haiku-4-5-20251001"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "={{ $json.systemPrompt }}",
+              "role": "assistant"
+            },
+            {
+              "content": "={{ $json.userMessage }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.anthropic",
+      "typeVersion": 1,
+      "position": [
+        1344,
+        -16
+      ],
+      "id": "3af10ef4-84a3-4025-ac71-af5ea5806bc1",
+      "name": "Message a model",
+      "credentials": {
+        "anthropicApi": {
+          "id": "p6jlpDr1jjR3rp1B",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0BB0JK5B6K",
+          "mode": "list",
+          "cachedResultName": "product-assistant"
+        },
+        "text": "={{ $json.content[0].text }} ",
+        "otherOptions": {
+          "thread_ts": {
+            "replyValues": {
+              "thread_ts": "= ={{ $('Extract Question information').first().json.thread_ts }}"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.5,
+      "position": [
+        1696,
+        -16
+      ],
+      "id": "9ad3850b-a9e3-4395-bee2-bfc70ccf719a",
+      "name": "Send a message",
+      "webhookId": "a9dbecd4-4bfb-42d2-8477-1be92ebb78f1",
+      "credentials": {
+        "slackApi": {
+          "id": "eSZAr65GoroojIvL",
+          "name": "Slack account 2"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Slack Trigger": {
+      "main": [
+        [
+          {
+            "node": "Extract Question information",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Question information": {
+      "main": [
+        [
+          {
+            "node": "Embedding",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embedding": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Building Claude Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Building Claude Prompt": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "39759f3a-f0c2-44be-b1c4-d2b043953d16",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "121c54d20b80da4181941b845e0bc5b3acbc53c86e032d46ed3b1bedbd6f72e7"
+  },
+  "nodeGroups": [],
+  "id": "1N0k0qexXmHWnXFu",
+  "tags": [
+    {
+      "name": "rag-system",
+      "id": "GAcMyktno4Su77J0",
+      "updatedAt": "2026-06-18T16:04:25.626Z",
+      "createdAt": "2026-06-18T16:04:25.626Z"
+    }
+  ]
+}

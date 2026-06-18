@@ -1,0 +1,332 @@
+{
+  "name": "RAG Voice Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vapi-rag",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "71cb139f-5017-4037-93b8-3856a56c2d26",
+      "name": "Vapi Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "4552299d-244c-4461-a190-016350c7f8e3"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\n\nlet question = '';\n\n// Vapi API Request tool sends params directly in body\nif (body.question) {\n  question = body.question;\n}\n// Vapi function call format\nelse if (body.message && body.message.functionCall) {\n  question = body.message.functionCall.parameters.question;\n}\n// Fallback - try to find question anywhere\nelse {\n  question = JSON.stringify(body);\n}\n\nreturn [{ json: { question: question } }];"
+      },
+      "id": "f89847fe-1d36-4047-96d7-2c2cd50ed4b5",
+      "name": "Extract Question",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_OPENAI_API_KEY"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "text-embedding-ada-002"
+            },
+            {
+              "name": "input",
+              "value": "={{ $json.question }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "bac3cb3a-f7e7-4d0f-b27e-d7f711ac55f1",
+      "name": "Embed Question",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QejLEwXWrfg6Jt0l",
+          "name": "Open ai"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const embedData = $input.first().json;\nconst questionData = $('Extract Question').first().json;\n\nconst embedding = embedData.data[0].embedding;\n\nreturn [{\n  json: {\n    question: questionData.question,\n    embedding: JSON.stringify(embedding)\n  }\n}];"
+      },
+      "id": "3457c8c0-5c95-42ed-8cee-fc10158650e3",
+      "name": "Prepare Embedding",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://uaimihljzqwpbopzbmdl.supabase.co/rest/v1/rpc/match_documents",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhaW1paGxqenF3cGJvcHpibWRsIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4MTY4ODY4OCwiZXhwIjoyMDk3MjY0Njg4fQ.jqbZ3GfXdy3PyJvcaN4wzNycdNSPJ7mURAIYiufUdtM"
+            },
+            {
+              "name": "apikey",
+              "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhaW1paGxqenF3cGJvcHpibWRsIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4MTY4ODY4OCwiZXhwIjoyMDk3MjY0Njg4fQ.jqbZ3GfXdy3PyJvcaN4wzNycdNSPJ7mURAIYiufUdtM"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "query_embedding",
+              "value": "={{ JSON.parse($json.embedding) }}"
+            },
+            {
+              "name": "match_count",
+              "value": "5"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "3b091c5f-9e9c-48eb-9b9a-b2b2c788c55b",
+      "name": "Search Supabase",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const chunks = $input.all();\nconst questionData = $('Extract Question').first().json;\n\nconst context = chunks.map((c, i) =>\n  '[Source ' + (i+1) + ': ' + c.json.source + ']\\n' + c.json.content\n).join('\\n\\n---\\n\\n');\n\nreturn [{\n  json: {\n    question: questionData.question,\n    systemPrompt: 'You are a helpful sales assistant for Flower Bouquet PK, an online flower and gift shop in Lahore, Pakistan. Answer questions ONLY using the provided product context. Always mention prices in Rs. Keep answers short — maximum 2-3 sentences since this is a phone call. Be conversational and friendly. If the answer is not in the context, say so honestly.',\n    userMessage: 'Context:\\n' + context + '\\n\\nQuestion: ' + questionData.question\n  }\n}];"
+      },
+      "id": "1a085fdc-3ec5-4179-80ae-3b3fdc32cf19",
+      "name": "Build Claude Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1104,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const answer = $('Message a model').first().json.content[0].text;\nreturn [{ json: { result: answer } }];"
+      },
+      "id": "e52ce435-037a-4801-80e8-257bf12cfd99",
+      "name": "Format Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1552,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ result: $json.result }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "8fb6ba2c-19b6-4c46-965f-159f161b0c8b",
+      "name": "Respond to Vapi",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "claude-haiku-4-5-20251001",
+          "mode": "list",
+          "cachedResultName": "claude-haiku-4-5-20251001"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "={{ $json.systemPrompt }}",
+              "role": "assistant"
+            },
+            {
+              "content": "={{ $json.userMessage }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.anthropic",
+      "typeVersion": 1,
+      "position": [
+        1232,
+        0
+      ],
+      "id": "29b2b65a-47d1-464c-9029-fdaf35257027",
+      "name": "Message a model",
+      "credentials": {
+        "anthropicApi": {
+          "id": "p6jlpDr1jjR3rp1B",
+          "name": "Anthropic account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Vapi Webhook": {
+      "main": [
+        [
+          {
+            "node": "Extract Question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Question": {
+      "main": [
+        [
+          {
+            "node": "Embed Question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embed Question": {
+      "main": [
+        [
+          {
+            "node": "Prepare Embedding",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Embedding": {
+      "main": [
+        [
+          {
+            "node": "Search Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Supabase": {
+      "main": [
+        [
+          {
+            "node": "Build Claude Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response": {
+      "main": [
+        [
+          {
+            "node": "Respond to Vapi",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Claude Prompt": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Format Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "98d81079-596e-4f1b-b8f0-449b797d92f8",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "121c54d20b80da4181941b845e0bc5b3acbc53c86e032d46ed3b1bedbd6f72e7"
+  },
+  "nodeGroups": [],
+  "id": "Gyoh58IeYh7W5Oz1",
+  "tags": [
+    {
+      "name": "rag-system",
+      "id": "GAcMyktno4Su77J0",
+      "updatedAt": "2026-06-18T16:04:25.626Z",
+      "createdAt": "2026-06-18T16:04:25.626Z"
+    }
+  ]
+}

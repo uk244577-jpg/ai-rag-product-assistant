@@ -1,0 +1,380 @@
+{
+  "name": "RAG-System",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "77007a27-e836-4953-b358-242f31b7f606",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "jsCode": "const xml = $input.first().json.data;\n\n// Extract all <loc> URLs\nconst locMatches = xml.match(/<loc>(https:\\/\\/flowerbouquet\\.pk\\/products\\/[^<]+)<\\/loc>/g);\n\nif (!locMatches) {\n  throw new Error('No product URLs found in sitemap');\n}\n\n// Clean and return as individual items\nconst urls = locMatches.map(match => {\n  const url = match.replace('<loc>', '').replace('</loc>', '').trim();\n  return { json: { url } };\n});\n\nreturn urls;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "c61a762c-6642-45fa-834c-74d4d324b88d",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "aea8813f-1d1b-49df-ad54-8211e71af75e",
+              "name": "webhookURL",
+              "value": "https://flowerbouquet.pk/sitemap_products_1.xml?from=8146076139651&to=9112428281987",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        0
+      ],
+      "id": "908b2128-3fe6-40bb-9a73-1abe87e7beb3",
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.webhookURL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            },
+            {
+              "name": "Accept",
+              "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        448,
+        0
+      ],
+      "id": "eac42685-566a-460d-9338-d08bb1cf82de",
+      "name": "Scrap data"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Take only first 10 product URLs\nconst all = $input.all();\nreturn all.slice(0, 10);"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        0
+      ],
+      "id": "63ab34cd-5907-4816-8c6f-595ee1157c2e",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = [];\n\nfor (const item of $input.all()) {\n  const product = item.json.product;\n  \n  if (!product) continue;\n\n  let desc = product.body_html || '';\n  desc = desc.replace(/<[^>]+>/g, ' ').replace(/\\s+/g, ' ').trim();\n\n  let variants = '';\n  if (product.variants && product.variants.length > 0) {\n    variants = product.variants.map(function(v) {\n      return v.title + ': Rs ' + v.price;\n    }).join(', ');\n  }\n\n  const text = 'Product: ' + product.title +\n    '\\nType: ' + (product.product_type || '') +\n    '\\nVendor: ' + (product.vendor || '') +\n    '\\nPrice: ' + variants +\n    '\\nDescription: ' + desc;\n\n  results.push({\n    json: {\n      text: text,\n      source: product.handle || String(product.id)\n    }\n  });\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        0
+      ],
+      "id": "7c7b5db3-2621-42f8-8b32-495e6fd3a5ec",
+      "name": "Extract Product text"
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = [];\nconst CHUNK_SIZE = 500;\nconst CHUNK_OVERLAP = 50;\n\nfor (const item of $input.all()) {\n  const text = item.json.text;\n  const source = item.json.source;\n\n  if (!text || text.length < 50) continue;\n\n  let start = 0;\n  while (start < text.length) {\n    const end = Math.min(start + CHUNK_SIZE, text.length);\n    const chunk = text.slice(start, end).trim();\n    if (chunk.length > 50) {\n      results.push({\n        json: {\n          content: chunk,\n          source: source\n        }\n      });\n    }\n    start += CHUNK_SIZE - CHUNK_OVERLAP;\n  }\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        0
+      ],
+      "id": "a2584ccc-862f-40fa-954c-731a65f00b0f",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/embeddings",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "model",
+              "value": "text-embedding-ada-002"
+            },
+            {
+              "name": "input",
+              "value": "={{ $json.content }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1776,
+        0
+      ],
+      "id": "40e424a9-b4be-4f18-9d86-219b3c0fe937",
+      "name": "HTTP Request",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "QejLEwXWrfg6Jt0l",
+          "name": "Open ai"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const results = [];\nconst chunkItems = $('Code in JavaScript2').all();\n\nfor (let i = 0; i < $input.all().length; i++) {\n  const embeddingData = $input.all()[i];\n  const chunkData = chunkItems[i];\n\n  const embedding = embeddingData.json.data[0].embedding;\n  const content = chunkData.json.content;\n  const source = chunkData.json.source;\n\n  if (!embedding || !content) continue;\n\n  results.push({\n    json: {\n      content: content,\n      source: source,\n      embedding: JSON.stringify(embedding)\n    }\n  });\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1984,
+        0
+      ],
+      "id": "83c798ac-2f0a-427a-bd4e-280a48d4f0dd",
+      "name": "Extract Vector"
+    },
+    {
+      "parameters": {
+        "tableId": "documents",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "embedding",
+              "fieldValue": "={{ $json.embedding }}"
+            },
+            {
+              "fieldId": "content",
+              "fieldValue": "={{ $json.content }}"
+            },
+            {
+              "fieldId": "source",
+              "fieldValue": "={{ $json.source }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2192,
+        0
+      ],
+      "id": "3a8e2a7e-72cb-45eb-8e99-2e300aaed47d",
+      "name": "Create a row",
+      "credentials": {
+        "supabaseApi": {
+          "id": "kVgSbpZ1Pi3CWwEB",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.url }}.json",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+            },
+            {
+              "name": "Accept",
+              "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+            }
+          ]
+        },
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 5,
+              "batchInterval": 2000
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "928120e2-1457-4996-a28b-841d8d5b1594",
+      "name": "Fetch each product page"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrap data": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Scrap data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Fetch each product page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Product text": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Extract Vector",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Vector": {
+      "main": [
+        [
+          {
+            "node": "Create a row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch each product page": {
+      "main": [
+        [
+          {
+            "node": "Extract Product text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "faa0b7ab-51a6-453b-8391-eb04feb44634",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "121c54d20b80da4181941b845e0bc5b3acbc53c86e032d46ed3b1bedbd6f72e7"
+  },
+  "nodeGroups": [],
+  "id": "3pTAGW9u1BXYIsTX",
+  "tags": [
+    {
+      "name": "rag-system",
+      "id": "GAcMyktno4Su77J0",
+      "updatedAt": "2026-06-18T16:04:25.626Z",
+      "createdAt": "2026-06-18T16:04:25.626Z"
+    }
+  ]
+}
